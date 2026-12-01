@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { GeoJSON, LayerGroup } from "leaflet";
 import { MapChrome } from "./map-chrome";
 import { bootMap, type MapHandle } from "./map-boot";
-import { remainingKmAlong, nextRouteTurn } from "@/lib/maps/geo";
+import { inShirePad, remainingKmAlong, nextRouteTurn } from "@/lib/maps/geo";
 import { armCompassOnTap, requestMotionPermissions, toLeafletBearing } from "@/lib/maps/heading";
 import { queryGeoPermission, startGpsWatch, isFramed, type GpsFix } from "@/lib/maps/gps";
 import { DriveEngine } from "@/lib/maps/drive-engine";
@@ -112,6 +112,8 @@ export function MapApp() {
   const [headingSource, setHeadingSource] = useState<"compass" | "gyro" | "gps" | "fused">("compass");
   const [needsCalibration, setNeedsCalibration] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const stickyErrorRef = useRef(false);
+  const errorTimerRef = useRef(0);
   const [routes, setRoutes] = useState<RouteOption[]>([]);
   const [activeRouteId, setActiveRouteId] = useState<string | null>(null);
   const [navActive, setNavActive] = useState(false);
@@ -301,15 +303,33 @@ export function MapApp() {
     window.requestAnimationFrame(applyGpsCone);
   }
 
-  function beginGps() {
+  function showError(message: string, sticky = false) {
+    window.clearTimeout(errorTimerRef.current);
+    stickyErrorRef.current = sticky;
+    setError(message);
+    if (sticky) {
+      errorTimerRef.current = window.setTimeout(() => {
+        stickyErrorRef.current = false;
+        setError(null);
+      }, 7000);
+    }
+  }
+
+  function clearError() {
+    window.clearTimeout(errorTimerRef.current);
+    stickyErrorRef.current = false;
+    setError(null);
+  }
+
+  /** Keep the GPS watch alive for the puck without forcing follow mode. */
+  function ensureGpsWatch(opts?: { locating?: boolean }) {
     if (isFramed()) {
       setLocating(false);
-      setError("GPS only works from the Home Screen app — open the Horsham Maps icon");
-      return;
+      showError("GPS only works from the Home Screen app — open the Horsham Maps icon", true);
+      return false;
     }
-    setLocating(true);
-    setGpsMode("follow");
-    if (gpsOnRef.current) return;
+    if (opts?.locating) setLocating(true);
+    if (gpsOnRef.current) return true;
     gpsOnRef.current = true;
     stopGpsRef.current();
     stopGpsRef.current = startGpsWatch(
@@ -317,9 +337,15 @@ export function MapApp() {
       (message) => {
         gpsOnRef.current = false;
         setLocating(false);
-        setError(message);
+        showError(message, true);
       },
     );
+    return true;
+  }
+
+  function beginGps() {
+    if (!ensureGpsWatch({ locating: true })) return;
+    setGpsMode("follow");
   }
   startGpsRef.current = beginGps;
 
@@ -392,7 +418,7 @@ export function MapApp() {
     setHasFix(true);
     setLocating(false);
     setGeoPerm("granted");
-    setError(null);
+    if (!stickyErrorRef.current) setError(null);
   };
 
   function pinToolbar() {
@@ -659,7 +685,7 @@ export function MapApp() {
     const onErr = (event: PromiseRejectionEvent) => {
       const msg = String(event.reason ?? "");
       if (/Failed to fetch|Load failed|abort|QuotaExceeded/i.test(msg)) return;
-      setError("Map recovered from a glitch — keep driving");
+      showError("Map recovered from a glitch — keep driving", true);
     };
     window.addEventListener("unhandledrejection", onErr);
     return () => window.removeEventListener("unhandledrejection", onErr);
@@ -715,7 +741,9 @@ export function MapApp() {
       ctx.pin = ctx.L.marker([next.lat, next.lng]).addTo(ctx.map);
     }
     closeSearch();
-    beginGps();
+    // Browse pins without yanking the camera back to the puck.
+    setGpsMode("off");
+    ensureGpsWatch();
   }
 
   async function dropAtCenter() {
@@ -745,7 +773,7 @@ export function MapApp() {
     };
     await dropPlace(next);
     handle.current?.map.setView([next.lat, next.lng], Math.max(handle.current.map.getZoom(), 16));
-    await routeTo(next);
+    // Browse first — tap Go when ready (avoids surprise routing on a bad/stale fix).
   }
 
   function toggleFollow() {
@@ -757,7 +785,7 @@ export function MapApp() {
       return;
     }
     if (!navigator.geolocation) {
-      setError("GPS is not available on this device");
+      showError("GPS is not available on this device", true);
       return;
     }
     beginGps();
@@ -787,7 +815,7 @@ export function MapApp() {
     }
     const geo = await queryGeoPermission();
     setGeoPerm(geo);
-    if (geo === "granted" || hasFix) setError(null);
+    if (geo === "granted" || hasFix) clearError();
   }
 
   async function startDriving() {
@@ -797,7 +825,7 @@ export function MapApp() {
     beginGps();
     const perm = await requestMotionPermissions();
     if (perm === "denied") {
-      setError("Allow Motion & Orientation for heading up");
+      showError("Allow Motion & Orientation for heading up", true);
     } else {
       saveSensorsOnboarded();
       setNeedStart(false);
@@ -817,12 +845,21 @@ export function MapApp() {
   async function routeTo(target: Place) {
     const here = lastGps.current;
     if (!here) {
-      setError("Turn on GPS to get directions");
+      showError("Turn on GPS to get directions", true);
       void startDriving();
       return;
     }
+    if (!inShirePad(here[0], here[1])) {
+      showError("GPS is outside the Horsham shire — wait for a local fix, then tap Go", true);
+      setRoutes([]);
+      setActiveRouteId(null);
+      setNavActive(false);
+      setNextTurn(null);
+      handle.current?.routes.clearLayers();
+      return;
+    }
     setRouting(true);
-    setError(null);
+    clearError();
     setNavActive(false);
     setNextTurn(null);
     try {
@@ -830,8 +867,15 @@ export function MapApp() {
       setRoutes(opts);
       setActiveRouteId(opts[0]?.id ?? null);
       if (opts[0]) pickRoute(opts, opts[0].id);
+      else {
+        setRoutes([]);
+        showError("Could not get a route", true);
+      }
     } catch {
-      setError("Could not get a route");
+      setRoutes([]);
+      setActiveRouteId(null);
+      handle.current?.routes.clearLayers();
+      showError("Could not get a route — try again when you have a clear GPS fix", true);
     } finally {
       setRouting(false);
     }
@@ -867,10 +911,21 @@ export function MapApp() {
     const draw = mode === "nav" ? opts.filter((o) => o.id === chosen?.id) : opts;
     for (const opt of draw) {
       const selected = opt.id === (activeId ?? chosen?.id);
+      if (selected) {
+        // Dark casing so yellow stays readable over red sealed / pink grading.
+        ctx.L.polyline(opt.coords, {
+          color: "#1f1f1f",
+          weight: 10,
+          opacity: 0.55,
+          lineCap: "round",
+          lineJoin: "round",
+          interactive: false,
+        }).addTo(ctx.routes);
+      }
       ctx.L.polyline(opt.coords, {
         color: selected ? MAP_COLORS.route : MAP_COLORS.routeMuted,
         weight: selected ? 6 : 4,
-        opacity: selected ? 1 : 0.4,
+        opacity: selected ? 1 : 0.45,
         lineCap: "round",
         lineJoin: "round",
       }).addTo(ctx.routes);
@@ -929,7 +984,7 @@ export function MapApp() {
       await refreshLibrary();
     } catch {
       setSavingOffline(null);
-      setError("Could not finish offline save");
+      showError("Could not finish offline save", true);
     }
   }
 
@@ -1050,6 +1105,8 @@ export function MapApp() {
       setSearching={setSearching}
       setZoomPct={setZoomPct}
       setHeadingMode={setHeadingMode}
+      setGpsMode={setGpsMode}
+      clearError={clearError}
     />
   );
 }

@@ -9,19 +9,29 @@ function stripCountry(name: string): string {
     .trim();
 }
 
+function placeParts(displayName: string): string[] {
+  return stripCountry(displayName)
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+/** Prefer "30 Murray Street" over a bare house number like "30". */
 export function placeTitle(displayName: string): string {
-  return stripCountry(displayName).split(",").map((p) => p.trim()).filter(Boolean)[0] ?? displayName;
+  const parts = placeParts(displayName);
+  if (!parts.length) return displayName;
+  const first = parts[0] ?? displayName;
+  const second = parts[1];
+  if (second && /^\d+[a-z]?$/i.test(first)) return `${first} ${second}`;
+  return first;
 }
 
 export function placeSubtitle(displayName: string): string {
-  return (
-    stripCountry(displayName)
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .slice(1)
-      .join(", ") || "Dropped pin"
-  );
+  const parts = placeParts(displayName);
+  if (!parts.length) return "Dropped pin";
+  const first = parts[0] ?? "";
+  const skip = first && /^\d+[a-z]?$/i.test(first) && parts.length > 1 ? 2 : 1;
+  return parts.slice(skip).join(", ") || "Dropped pin";
 }
 
 export class RateLimitError extends Error {
