@@ -529,7 +529,11 @@ export async function bootMap(args: BootArgs): Promise<() => void> {
         cullDriveOverlays(here, drivingFast);
         return;
       }
-      paintMidpointLabels(140);
+      {
+        const z = map.getZoom();
+        // Shire overview on a Pro Max gets unreadable when every name paints.
+        paintMidpointLabels(z < 11 ? 18 : z < 12 ? 36 : z < 13 ? 64 : 120);
+      }
       paintPlaces();
       cullDriveOverlays(here, false);
     };

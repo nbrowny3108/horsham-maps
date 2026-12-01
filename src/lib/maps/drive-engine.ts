@@ -224,7 +224,10 @@ export class DriveEngine {
     }
 
     const map = hooks.map();
-    if (this.gesturing) return;
+    if (this.gesturing || this.panning) {
+      if (this.display) hooks.setGpsLatLng(this.display);
+      return;
+    }
     if (now < this.zoomingUntil) {
       if (this.display) hooks.setGpsLatLng(this.display);
       return;

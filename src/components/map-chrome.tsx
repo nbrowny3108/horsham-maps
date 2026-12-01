@@ -188,6 +188,8 @@ mapEl,
     savePlace,
     removePlace,
     setError,
+    setGpsMode,
+    clearError,
     setLibraryBusy,
     refreshLibrary,
     setHits,
@@ -222,8 +224,32 @@ mapEl,
         </p>
       )}
 
-      {error && routes.length === 0 ? (
-        <p className="absolute left-2 right-2 z-[1500] mx-auto max-w-sm rounded-md bg-elevated px-3 py-2 text-sm text-danger shadow-md top-[max(4.5rem,env(safe-area-inset-top))]">{error}</p>
+      {routing && !navActive ? (
+        <p className="pointer-events-none absolute left-1/2 z-[1800] -translate-x-1/2 rounded-full bg-elevated px-3 py-1.5 text-xs font-medium text-fg shadow-md top-[max(0.75rem,env(safe-area-inset-top))]">
+          Getting route…
+        </p>
+      ) : null}
+
+      {error ? (
+        <div
+          className={cn(
+            "absolute left-2 right-2 z-[1800] mx-auto flex max-w-sm items-start gap-2 rounded-md bg-elevated px-3 py-2 text-sm text-danger shadow-md",
+            // Sit above the place card (z-1600) so cab errors are never hidden behind Go/Save.
+            place && !navActive
+              ? "top-[max(11.5rem,calc(env(safe-area-inset-top)+9.5rem))]"
+              : "top-[max(4.5rem,env(safe-area-inset-top))]",
+          )}
+        >
+          <p className="min-w-0 flex-1">{error}</p>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted"
+            onClick={() => (typeof clearError === "function" ? clearError() : setError(null))}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       ) : null}
 
       {navActive && nextTurn && !layersOpen && !settingsOpen ? (
@@ -250,9 +276,14 @@ mapEl,
               </p>
             ) : null}
             <div className="mt-2 grid grid-cols-3 gap-1">
-              <button type="button" onClick={() => place && void routeTo(place)} className="inline-flex h-11 items-center justify-center gap-1 rounded-md bg-primary text-xs font-medium text-primary-fg">
+              <button
+                type="button"
+                disabled={routing}
+                onClick={() => place && void routeTo(place)}
+                className="inline-flex h-11 items-center justify-center gap-1 rounded-md bg-primary text-xs font-medium text-primary-fg disabled:opacity-70"
+              >
                 <Navigation className="size-3.5" />
-                {routing ? "…" : "Go"}
+                {routing ? "Routing…" : "Go"}
               </button>
               <button type="button" onClick={savePlace} disabled={placeSaved} className="h-11 rounded-md bg-bg text-xs font-medium disabled:text-subtle">
                 {placeSaved ? "Saved" : "Save"}
@@ -411,16 +442,20 @@ mapEl,
                 onClick={() => {
                   const map = handle.current?.map;
                   if (!map) return;
+                  // Browse the whole shire — stop follow/heading so Fit isn't yanked back to the puck.
+                  setGpsMode?.("off");
+                  setHeadingMode?.("north");
+                  applyMapBearing?.(0);
                   updateShireFitZoom(map);
                   setZoomMode(false);
                   drive.current.lockView();
                   map.fitBounds(handle.current?.boundary?.getBounds() ?? shireLatLngBounds(), {
-                    padding: [16, 64],
+                    padding: [28, 120],
                     animate: false,
                     maxZoom: map.getMinZoom(),
                   });
                   setZoomPct(0);
-                  drive.current.unlockView();
+                  window.setTimeout(() => drive.current.unlockView(), 400);
                 }}
               >
                 Fit shire

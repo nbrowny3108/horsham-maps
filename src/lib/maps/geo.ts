@@ -1,3 +1,15 @@
+import { SHIRE_BOUNDS } from "./types";
+
+/** True when a GPS fix is inside (or just outside) the HRCC shire working area. */
+export function inShirePad(lat: number, lng: number, padDeg = 0.08): boolean {
+  return (
+    lat >= SHIRE_BOUNDS.south - padDeg &&
+    lat <= SHIRE_BOUNDS.north + padDeg &&
+    lng >= SHIRE_BOUNDS.west - padDeg &&
+    lng <= SHIRE_BOUNDS.east + padDeg
+  );
+}
+
 export function haversineKm(a: [number, number], b: [number, number]): number {
   const toRad = (d: number) => (d * Math.PI) / 180;
   const dLat = toRad(b[0] - a[0]);

@@ -21,6 +21,12 @@ const types = await jiti.import("../src/lib/maps/types.ts");
 const lib = await jiti.import("../src/lib/maps/map-library.ts");
 const grading = await jiti.import("../src/routes/api/grading.ts");
 
+test("geo: inShirePad accepts Horsham and rejects Virginia", () => {
+  assert.equal(geo.inShirePad(-36.717, 142.2), true);
+  assert.equal(geo.inShirePad(-36.9, 141.7), true);
+  assert.equal(geo.inShirePad(38.9848, -77.5619), false);
+});
+
 test("geo: haversine ~20 m walk in Horsham", () => {
   const a = [-36.7044, 142.2425];
   const b = [-36.7044 + 20 / 111_320, 142.2425];
@@ -248,6 +254,9 @@ test("tiles helpers, road chunks, places, library size", () => {
   assert.ok(roads.headingPadKeys(-36.7044, 142.2425, 0, 1.8).length >= 1);
   assert.equal(places.placeTitle("IGA Horsham, Firebrace Street, Horsham VIC"), "IGA Horsham");
   assert.match(places.placeSubtitle("IGA Horsham, Firebrace Street, Horsham VIC"), /Firebrace|Horsham/);
+  assert.equal(places.placeTitle("30, Murray Street, Horsham, Victoria, 3400, Australia"), "30 Murray Street");
+  assert.match(places.placeSubtitle("30, Murray Street, Horsham, Victoria, 3400, Australia"), /Horsham/);
+  assert.equal(places.placeTitle("Horsham College, Horsham VIC"), "Horsham College");
   assert.match(offline.tileCacheKey("/api/tiles/best/17/1/2"), /\/api\/tiles\/best\/17\/1\/2/);
   assert.match(lib.formatLibrarySize(2_000_000), /MB/);
   assert.ok(types.HORSHAM_CENTER[0] < 0);
